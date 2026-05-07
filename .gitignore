@@ -1,0 +1,26 @@
+# Environment & secrets
+.env
+.token_cache.json
+.requisition.json
+
+# Data (keep structure, not content)
+data/transactions.db
+data/exports/
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Streamlit
+.streamlit/
+
+# IDE
+.vscode/
+.idea/
+*.swp
