@@ -28,18 +28,35 @@ class GoCardlessClient:
     def _load_or_refresh_token(self):
         if _TOKEN_CACHE.exists():
             cached = json.loads(_TOKEN_CACHE.read_text())
-            expires_at = datetime.fromisoformat(cached["expires_at"])
-            if expires_at > datetime.now():
+            # Use cached access token if still valid
+            access_expires_at = datetime.fromisoformat(cached["access_expires_at"])
+            if access_expires_at > datetime.now():
                 self.access_token = cached["access"]
                 return
-            # Try refresh
-            if self._try_refresh(cached.get("refresh")):
-                return
+            # Access expired — use refresh token if still valid
+            refresh_expires_at = datetime.fromisoformat(cached["refresh_expires_at"])
+            if refresh_expires_at > datetime.now():
+                if self._do_refresh(cached["refresh"]):
+                    return
+        # No valid cache — get brand new tokens
         self._get_new_token()
 
-    def _try_refresh(self, refresh_token: str) -> bool:
-        if not refresh_token:
-            return False
+    def _get_new_token(self):
+        """Step 1: exchange secret_id/secret_key for a long-lived refresh token."""
+        resp = requests.post(
+            f"{BASE_URL}/token/new/",
+            json={"secret_id": self.secret_id, "secret_key": self.secret_key},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+        refresh_token = data["refresh"]
+        refresh_expires_in = data.get("refresh_expires", 2592000)
+        # Step 2: immediately exchange for an access token
+        self._do_refresh(refresh_token, refresh_expires_in=refresh_expires_in)
+
+    def _do_refresh(self, refresh_token: str, refresh_expires_in: int = None) -> bool:
+        """Exchange a refresh token for a new access token."""
         try:
             resp = requests.post(
                 f"{BASE_URL}/token/refresh/",
@@ -49,27 +66,27 @@ class GoCardlessClient:
             resp.raise_for_status()
             data = resp.json()
             self.access_token = data["access"]
-            self._save_token_cache(data["access"], refresh_token, data["access_expires"])
+            access_expires_in = data.get("access_expires", 86400)
+            self._save_token_cache(
+                access=data["access"],
+                refresh=refresh_token,
+                access_expires_in=access_expires_in,
+                refresh_expires_in=refresh_expires_in or 2592000,
+            )
             return True
         except Exception:
             return False
 
-    def _get_new_token(self):
-        resp = requests.post(
-            f"{BASE_URL}/token/new/",
-            json={"secret_id": self.secret_id, "secret_key": self.secret_key},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json()
-        self.access_token = data["access"]
-        self._save_token_cache(data["access"], data["refresh"], data["access_expires"])
-
-    def _save_token_cache(self, access: str, refresh: str, expires_in: int):
-        expires_at = datetime.now() + timedelta(seconds=expires_in - 60)
-        _TOKEN_CACHE.write_text(
-            json.dumps({"access": access, "refresh": refresh, "expires_at": expires_at.isoformat()})
-        )
+    def _save_token_cache(
+        self, access: str, refresh: str, access_expires_in: int, refresh_expires_in: int
+    ):
+        now = datetime.now()
+        _TOKEN_CACHE.write_text(json.dumps({
+            "access": access,
+            "refresh": refresh,
+            "access_expires_at": (now + timedelta(seconds=access_expires_in - 60)).isoformat(),
+            "refresh_expires_at": (now + timedelta(seconds=refresh_expires_in - 60)).isoformat(),
+        }))
 
     def _headers(self) -> dict:
         return {"Authorization": f"Bearer {self.access_token}", "Content-Type": "application/json"}

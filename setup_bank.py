@@ -37,41 +37,57 @@ def main():
         console.print("Copy [bold].env.example[/bold] to [bold].env[/bold] and fill in your credentials.")
         sys.exit(1)
 
-    # Country
+    # Country → pick known Revolut institution ID or look it up
     country = Prompt.ask("Your country code (ISO 3166-1 alpha-2)", default="GB").upper()
 
-    # Fetch institutions and find Revolut
-    console.print(f"\nFetching institutions for [bold]{country}[/bold]...")
-    try:
-        institutions = client.get_institutions(country=country)
-    except Exception as e:
-        console.print(f"[red]Failed to fetch institutions: {e}[/red]")
-        sys.exit(1)
+    # Well-known Revolut institution IDs per country
+    REVOLUT_IDS = {
+        "GB": "REVOLUT_REVOGB21",
+        "IE": "REVOLUT_REVOIE23",
+        "LT": "REVOLUT_REVOLT21",
+        "PL": "REVOLUT_REVOLPL22",
+        "FR": "REVOLUT_REVOFR22",
+        "DE": "REVOLUT_REVOДЕ22",
+        "ES": "REVOLUT_REVOES22",
+        "IT": "REVOLUT_REVOIT22",
+        "NL": "REVOLUT_REVONL22",
+        "BE": "REVOLUT_REVOBE22",
+        "PT": "REVOLUT_REVOPT22",
+    }
 
-    revolut_list = [i for i in institutions if "revolut" in i.get("name", "").lower()]
-
-    if not revolut_list:
-        console.print(
-            f"[yellow]No Revolut institution found for country '{country}'.[/yellow]\n"
-            "Available institutions (first 15):"
-        )
-        for inst in institutions[:15]:
-            console.print(f"  {inst['id']:40s}  {inst['name']}")
-        institution_id = Prompt.ask("\nEnter institution ID manually")
-    elif len(revolut_list) == 1:
-        institution_id = revolut_list[0]["id"]
-        console.print(f"Found: [green]{revolut_list[0]['name']}[/green] ({institution_id})")
+    if country in REVOLUT_IDS:
+        institution_id = REVOLUT_IDS[country]
+        console.print(f"Using Revolut institution ID: [green]{institution_id}[/green]")
     else:
-        console.print("\nMultiple Revolut institutions found:")
-        for idx, inst in enumerate(revolut_list):
-            console.print(f"  [{idx}] {inst['id']}  {inst['name']}")
-        choice = IntPrompt.ask("Select", default=0)
-        institution_id = revolut_list[choice]["id"]
+        console.print(f"\nFetching institutions for [bold]{country}[/bold]...")
+        try:
+            institutions = client.get_institutions(country=country)
+        except Exception as e:
+            console.print(f"[red]Failed to fetch institutions: {e}[/red]")
+            sys.exit(1)
 
-    # Historical data range
+        revolut_list = [i for i in institutions if "revolut" in i.get("name", "").lower()]
+
+        if not revolut_list:
+            console.print(f"[yellow]No Revolut institution found for '{country}'.[/yellow]\n"
+                          "Available institutions (first 15):")
+            for inst in institutions[:15]:
+                console.print(f"  {inst['id']:40s}  {inst['name']}")
+            institution_id = Prompt.ask("\nEnter institution ID manually")
+        elif len(revolut_list) == 1:
+            institution_id = revolut_list[0]["id"]
+            console.print(f"Found: [green]{revolut_list[0]['name']}[/green] ({institution_id})")
+        else:
+            console.print("\nMultiple Revolut institutions found:")
+            for idx, inst in enumerate(revolut_list):
+                console.print(f"  [{idx}] {inst['id']}  {inst['name']}")
+            choice = IntPrompt.ask("Select", default=0)
+            institution_id = revolut_list[choice]["id"]
+
+    # Historical data range — Revolut supports up to 730 days
     days = IntPrompt.ask(
-        "\nHow many days of history to request? (max 730, GoCardless free tier: 90)",
-        default=90,
+        "\nHow many days of history to request? (Revolut supports up to 730)",
+        default=730,
     )
     days = min(max(days, 1), 730)
 
