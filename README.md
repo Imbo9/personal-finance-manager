@@ -1,11 +1,11 @@
 # personal-finance-manager
 
-Automate personal finance tracking by pulling all transactions from your **Revolut personal account** via the GoCardless Open Banking API.
+Automate personal finance tracking by pulling all transactions from your **Revolut personal account** via TrueLayer — the official Revolut Open Banking partner in Italy.
 
 ## Features
 
-- Fetch all Revolut transactions automatically (up to 90 days free, 730 days on paid tier)
-- Store in a local SQLite database — no cloud, no third-party data sharing beyond GoCardless
+- Fetch all Revolut transactions automatically
+- Store in a local SQLite database — data never leaves your machine
 - Auto-categorize transactions (Food, Transport, Shopping, Entertainment, …)
 - Export to CSV or JSON
 - Streamlit web dashboard with charts, filters, and download buttons
@@ -15,8 +15,10 @@ Automate personal finance tracking by pulling all transactions from your **Revol
 ### 1. Prerequisites
 
 - Python 3.11+
-- Free GoCardless account → [bankaccountdata.gocardless.com](https://bankaccountdata.gocardless.com/overview/)
-  - Create an account, go to **User secrets**, generate a `secret_id` and `secret_key`
+- Free TrueLayer developer account → [console.truelayer.com](https://console.truelayer.com)
+  - Sign up, create a new app
+  - Add redirect URI: `http://localhost:8080/callback`
+  - Copy **Client ID** and **Client Secret**
 
 ### 2. Install
 
@@ -30,7 +32,7 @@ pip install -r requirements.txt
 
 ```bash
 cp .env.example .env
-# Edit .env and fill in your GoCardless credentials
+# Edit .env and fill in your TrueLayer credentials
 ```
 
 ### 4. Connect your Revolut account (one time)
@@ -39,7 +41,7 @@ cp .env.example .env
 python setup_bank.py
 ```
 
-This opens a GoCardless consent page. Log in with your Revolut credentials, grant read-only access, then return to the terminal.
+A browser window opens for Revolut consent. Grant read-only access — the script catches the redirect automatically.
 
 ### 5. Sync transactions
 

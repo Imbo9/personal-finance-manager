@@ -3,7 +3,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-GOCARDLESS_SECRET_ID = os.getenv("GOCARDLESS_SECRET_ID")
-GOCARDLESS_SECRET_KEY = os.getenv("GOCARDLESS_SECRET_KEY")
+TRUELAYER_CLIENT_ID = os.getenv("TRUELAYER_CLIENT_ID")
+TRUELAYER_CLIENT_SECRET = os.getenv("TRUELAYER_CLIENT_SECRET")
 DB_PATH = os.getenv("DB_PATH", "data/transactions.db")
 EXPORT_DIR = os.getenv("EXPORT_DIR", "data/exports")

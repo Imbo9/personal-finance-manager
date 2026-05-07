@@ -30,93 +30,82 @@ REQUISITION_CACHE = Path(".requisition.json")
 def cmd_sync(days: int = 90):
     from src.database import init_db, upsert_account, upsert_transactions
     from src.categorizer import categorize
-    from src.gocardless_client import GoCardlessClient
+    from src.truelayer_client import TrueLayerClient
 
     init_db()
 
-    if not REQUISITION_CACHE.exists():
-        console.print("[red]No bank connection found.[/red] Run: [bold]python setup_bank.py[/bold]")
-        sys.exit(1)
-
-    cache = json.loads(REQUISITION_CACHE.read_text())
-
     try:
-        client = GoCardlessClient()
+        client = TrueLayerClient()
     except RuntimeError as e:
         console.print(f"[red]{e}[/red]")
         sys.exit(1)
 
-    req_data = client.get_requisition(cache["requisition_id"])
-    accounts = req_data.get("accounts", [])
+    if not client.is_authenticated():
+        console.print("[red]Not authenticated.[/red] Run: [bold]python setup_bank.py[/bold]")
+        sys.exit(1)
+
+    try:
+        accounts = client.get_accounts()
+    except Exception as e:
+        console.print(f"[red]Failed to fetch accounts: {e}[/red]")
+        sys.exit(1)
 
     if not accounts:
-        console.print("[red]No accounts in requisition.[/red] Run setup_bank.py again.")
+        console.print("[red]No accounts found.[/red] Run setup_bank.py again.")
         sys.exit(1)
 
     date_from = (datetime.now() - timedelta(days=days)).strftime("%Y-%m-%d")
     total = 0
 
-    for account_id in accounts:
-        console.print(f"\nSyncing account [bold]{account_id}[/bold]…")
+    for acct in accounts:
+        account_id = acct["account_id"]
+        display = acct.get("display_name", account_id)
+        console.print(f"\nSyncing [bold]{display}[/bold] ({acct.get('currency', '')})…")
 
-        # Refresh account record
-        try:
-            details = client.get_account_details(account_id)
-            acct = details.get("account", {})
-            upsert_account({
-                "id": account_id,
-                "iban": acct.get("iban", ""),
-                "currency": acct.get("currency", ""),
-                "name": acct.get("name") or acct.get("ownerName") or "Revolut",
-                "institution_id": cache["institution_id"],
-            })
-        except Exception as e:
-            console.print(f"  [yellow]Could not refresh account details: {e}[/yellow]")
+        upsert_account({
+            "id": account_id,
+            "iban": acct.get("account_number", {}).get("iban", ""),
+            "currency": acct.get("currency", ""),
+            "name": acct.get("display_name", "Revolut"),
+            "institution_id": acct.get("provider", {}).get("provider_id", "revolut"),
+        })
 
         try:
-            data = client.get_transactions(account_id, date_from=date_from)
+            raw_txs = client.get_transactions(account_id, date_from=date_from)
         except Exception as e:
             console.print(f"  [red]Failed to fetch transactions: {e}[/red]")
             continue
 
-        booked = data.get("transactions", {}).get("booked", [])
-        pending = data.get("transactions", {}).get("pending", [])
-        all_tx = booked + pending
-
         rows = []
-        for tx in track(all_tx, description=f"  Processing {len(all_tx)} transactions…"):
-            tx_amount = tx.get("transactionAmount", {})
-            amount = float(tx_amount.get("amount", 0))
-            currency = tx_amount.get("currency", "")
-            description = (
-                tx.get("remittanceInformationUnstructured")
-                or tx.get("remittanceInformationUnstructuredArray", [None])[0]
-                or tx.get("remittanceInformationStructured")
-                or tx.get("additionalInformation")
-                or ""
-            )
-            creditor_name = tx.get("creditorName", "")
-            debtor_name = tx.get("debtorName", "")
-            merchant_name = tx.get("merchantName") or creditor_name
+        for tx in track(raw_txs, description=f"  Processing {len(raw_txs)} transactions…"):
+            # TrueLayer amounts: negative = debit, positive = credit
+            amount = float(tx.get("amount", 0))
+            currency = tx.get("currency", acct.get("currency", ""))
+            description = tx.get("description", "")
+            merchant_name = tx.get("merchant_name", "")
+            creditor_name = merchant_name if amount < 0 else ""
+            debtor_name = merchant_name if amount > 0 else ""
 
-            # Stable ID: prefer the bank's ID, fall back to a deterministic composite
+            # Timestamp: "2024-01-15T10:30:00Z" → booking_date "2024-01-15"
+            timestamp = tx.get("timestamp", "")
+            booking_date = timestamp[:10] if timestamp else ""
+
             tx_id = (
-                tx.get("transactionId")
-                or tx.get("internalTransactionId")
-                or f"{account_id}_{tx.get('bookingDate', '')}_{amount}_{hash(description) & 0xFFFFFF}"
+                tx.get("transaction_id")
+                or f"{account_id}_{booking_date}_{amount}_{hash(description) & 0xFFFFFF}"
             )
 
             rows.append({
                 "id": tx_id,
                 "account_id": account_id,
-                "booking_date": tx.get("bookingDate") or tx.get("valueDate", ""),
-                "value_date": tx.get("valueDate", ""),
+                "booking_date": booking_date,
+                "value_date": booking_date,
                 "amount": amount,
                 "currency": currency,
                 "description": description,
                 "creditor_name": creditor_name,
                 "debtor_name": debtor_name,
-                "category": categorize(description, creditor_name, amount),
+                "category": categorize(description, merchant_name, amount),
                 "merchant_name": merchant_name,
                 "transaction_type": "credit" if amount > 0 else "debit",
                 "raw_json": json.dumps(tx),
